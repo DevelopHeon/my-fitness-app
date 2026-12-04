@@ -106,7 +106,7 @@ export default function AppShell({
       </nav>
 
       {view === "dashboard" ? (
-        <DashboardScreen />
+        <DashboardScreen onOpenWorkoutDate={openWorkout} />
       ) : view === "workout" ? (
         <WorkoutScreen
           key={

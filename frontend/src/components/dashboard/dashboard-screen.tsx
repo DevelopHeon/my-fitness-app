@@ -7,25 +7,52 @@ import {
   DashboardExercise,
   dashboardApi,
 } from "@/lib/dashboard-api";
-import { localDateString } from "@/lib/input-utils";
+import {
+  localDateString,
+  localTimeString,
+} from "@/lib/input-utils";
 import {
   ExerciseCategory,
   categoryLabel,
   exerciseCategories,
   exerciseKey,
 } from "@/lib/workout-api";
+import {
+  DashboardPeriod,
+  DashboardPeriodSummary,
+  dashboardPeriods,
+  dateDayNumber,
+  periodRange,
+  periodSummary,
+  selectPeriodSeries,
+} from "./dashboard-period";
 
 type ChartPoint = {
+  // Horizontal coordinate in the series' own unit (day number or epoch ms), so gaps keep their length.
+  position: number;
   label: string;
+  detail?: string;
   value: number;
 };
 
-export default function DashboardScreen() {
+export default function DashboardScreen({
+  onOpenWorkoutDate,
+}: {
+  onOpenWorkoutDate: (date: string) => void;
+}) {
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [selectedExerciseKey, setSelectedExerciseKey] =
     useState<string>("");
   const [selectedVolumeCategory, setSelectedVolumeCategory] =
     useState<"ALL" | ExerciseCategory>("ALL");
+  const [selectedPeriod, setSelectedPeriod] =
+    useState<DashboardPeriod>(30);
+  // A confirmed pick, unlike the hover/focus tooltip. Period and category changes clear it; the scope check
+  // only guards against a pick that no longer matches the rendered series.
+  const [pickedVolumeDate, setPickedVolumeDate] = useState<{
+    scope: string;
+    date: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
 
@@ -114,22 +141,43 @@ export default function DashboardScreen() {
   const workout = dashboard.workout;
   const body = dashboard.body;
 
-  const selectedVolumeSeries =
+  const range = periodRange(
+    dashboard.generatedDate,
+    selectedPeriod,
+  );
+  const summary = periodSummary(workout, selectedPeriod);
+  const periodLabel = "최근 " + selectedPeriod + "일";
+
+  const selectedVolumeSeries = selectPeriodSeries(
     selectedVolumeCategory === "ALL"
       ? workout.dailyVolumes
       : workout.categoryDailyVolumes.find(
           (series) =>
             series.category === selectedVolumeCategory,
-        )?.dailyVolumes ?? [];
+        )?.dailyVolumes ?? [],
+    range,
+  );
+  // Volume can legitimately be 0 (0kg or time-based sets), so only completed sets decide "no record".
+  const hasCompletedSets = selectedVolumeSeries.some(
+    (point) => point.completedSetCount > 0,
+  );
+  const volumePoints: ChartPoint[] = hasCompletedSets
+    ? selectedVolumeSeries.map((point) => ({
+        position: dateDayNumber(point.date),
+        label: point.date,
+        detail: "완료 세트 " + point.completedSetCount + "개",
+        value: point.volume,
+      }))
+    : [];
 
-  const volumePoints: ChartPoint[] = [
-    ...selectedVolumeSeries,
-  ]
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .map((point) => ({
-      label: point.date.slice(5),
-      value: point.volume,
-    }));
+  const volumeScope =
+    selectedPeriod + ":" + selectedVolumeCategory;
+  const pickedVolumePoint =
+    hasCompletedSets && pickedVolumeDate?.scope === volumeScope
+      ? selectedVolumeSeries.find(
+          (point) => point.date === pickedVolumeDate.date,
+        ) ?? null
+      : null;
 
   const selectedVolumeTotal = selectedVolumeSeries.reduce(
     (total, point) => total + point.volume,
@@ -170,58 +218,97 @@ export default function DashboardScreen() {
       <section>
         <SectionHeading
           title="운동 요약"
-          description="완료된 Workout만 집계합니다."
+          description="완료된 Workout만 집계합니다. 비교는 전체 부위 기준입니다."
         />
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div
+          role="group"
+          aria-label="조회 기간"
+          className="mb-3 flex items-center gap-2"
+        >
+          {dashboardPeriods.map((period) => (
+            <button
+              key={period}
+              type="button"
+              aria-pressed={selectedPeriod === period}
+              onClick={() => {
+                setSelectedPeriod(period);
+                setPickedVolumeDate(null);
+              }}
+              className={
+                "rounded-full px-3 py-1.5 text-xs font-semibold transition " +
+                (selectedPeriod === period
+                  ? "bg-zinc-950 text-white"
+                  : "bg-zinc-100 text-zinc-500")
+              }
+            >
+              {"최근 " + period + "일"}
+            </button>
+          ))}
+          <span className="ml-auto text-xs text-zinc-400">
+            {range.startDate +
+              " ~ " +
+              range.endDate +
+              " · " +
+              range.dayCount +
+              "일"}
+          </span>
+        </div>
+        <div className="grid grid-cols-3 gap-3">
           <MetricCard
-            label="최근 7일"
-            value={workout.last7DaysWorkoutCount + "회"}
-            detail="운동 횟수"
+            label="Workout"
+            value={summary.workoutCount + "회"}
+            detail={periodLabel + " 완료 횟수"}
           />
           <MetricCard
-            label="최근 30일"
-            value={workout.last30DaysWorkoutCount + "회"}
-            detail="운동 횟수"
+            label="Volume"
+            value={formatVolume(summary.volume)}
+            detail={periodLabel + " 전체 부위"}
           />
           <MetricCard
-            label="7일 Volume"
-            value={formatVolume(workout.last7DaysVolume)}
-            detail={
-              changeText(
-                workout.last7DaysVolumeChangePercentage,
-              ) + " · 직전 7일"
-            }
-          />
-          <MetricCard
-            label="30일 Volume"
-            value={formatVolume(workout.last30DaysVolume)}
-            detail={
-              changeText(
-                workout.last30DaysVolumeChangePercentage,
-              ) + " · 직전 30일"
-            }
+            label={"직전 " + selectedPeriod + "일"}
+            value={formatVolume(summary.previousVolume)}
+            detail="바로 앞 같은 길이의 기간"
           />
         </div>
+        <p className="mt-3 rounded-2xl bg-zinc-50 px-4 py-3 text-xs text-zinc-600">
+          {"직전 " +
+            selectedPeriod +
+            "일 대비 " +
+            signedVolume(summary.volumeChange) +
+            " · " +
+            volumeChangeRateText(summary)}
+        </p>
 
         <div className="mt-3 rounded-3xl border border-zinc-200 bg-white p-5 shadow-sm">
           <div className="flex items-end justify-between gap-3">
             <div>
-              <h3 className="font-semibold">최근 30일 Volume</h3>
+              <h3 className="font-semibold">
+                {periodLabel + " Volume"}
+              </h3>
               <p className="mt-1 text-xs text-zinc-400">
-                선택한 카테고리의 중량 × 반복 횟수 일별 합계
+                선택한 부위의 중량 × 반복 횟수 일별 합계. 부위
+                선택은 이 그래프와 합계에만 적용됩니다.
               </p>
             </div>
             <span className="shrink-0 text-right text-xs font-medium text-zinc-400">
-              {selectedVolumeLabel}
-              <br />
-              {formatVolume(selectedVolumeTotal)}
+              {selectedVolumeLabel +
+                " 합계 " +
+                formatVolume(selectedVolumeTotal)}
             </span>
           </div>
 
-          <div className="mt-4 flex gap-2 overflow-x-auto pb-1">
+          <div
+            role="group"
+            aria-label="Volume 부위"
+            className="mt-4 flex gap-2 overflow-x-auto pb-1"
+          >
             <button
               type="button"
-              onClick={() => setSelectedVolumeCategory("ALL")}
+              aria-pressed={selectedVolumeCategory === "ALL"}
+              onClick={() => {
+                setSelectedVolumeCategory("ALL");
+                setPickedVolumeDate(null);
+              }}
               className={
                 "shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition " +
                 (selectedVolumeCategory === "ALL"
@@ -235,9 +322,13 @@ export default function DashboardScreen() {
               <button
                 key={category.value}
                 type="button"
-                onClick={() =>
-                  setSelectedVolumeCategory(category.value)
+                aria-pressed={
+                  selectedVolumeCategory === category.value
                 }
+                onClick={() => {
+                  setSelectedVolumeCategory(category.value);
+                  setPickedVolumeDate(null);
+                }}
                 className={
                   "shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition " +
                   (selectedVolumeCategory === category.value
@@ -251,14 +342,59 @@ export default function DashboardScreen() {
           </div>
 
           <LineChart
+            title={periodLabel + " Volume"}
             points={volumePoints}
+            selectionScope={volumeScope}
+            pickedIndex={
+              pickedVolumePoint
+                ? selectedVolumeSeries.indexOf(pickedVolumePoint)
+                : null
+            }
+            onPick={(index) =>
+              setPickedVolumeDate({
+                scope: volumeScope,
+                date: selectedVolumeSeries[index].date,
+              })
+            }
             emptyText={
-              "최근 30일 " +
+              periodLabel +
+              " " +
               selectedVolumeLabel +
-              " Volume 기록이 없습니다."
+              " 수행 기록이 없습니다."
             }
             valueFormatter={formatVolume}
           />
+
+          {/* Kept mounted so screen readers announce a newly confirmed date. */}
+          <div aria-live="polite">
+            {pickedVolumePoint && (
+              <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl bg-zinc-50 px-4 py-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-zinc-700">
+                    {"선택한 날짜 " +
+                      pickedVolumePoint.date +
+                      " · " +
+                      formatVolume(pickedVolumePoint.volume) +
+                      " · 완료 세트 " +
+                      pickedVolumePoint.completedSetCount +
+                      "개"}
+                  </p>
+                  <p className="mt-1 text-[11px] leading-4 text-zinc-400">
+                    부위와 관계없이 그날의 전체 Workout 목록을 엽니다.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenWorkoutDate(pickedVolumePoint.date)
+                  }
+                  className="min-h-11 shrink-0 rounded-xl bg-zinc-950 px-3 py-2 text-xs font-semibold text-white"
+                >
+                  운동 기록 보기
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </section>
 
@@ -419,13 +555,15 @@ function ExerciseDetail({
   );
   const maxWeightPoints = orderedRecords.map(
     (record) => ({
-      label: record.workoutDate.slice(5),
+      position: dateDayNumber(record.workoutDate),
+      label: record.workoutDate,
       value: record.maxWeightKg,
     }),
   );
   const oneRepMaxPoints = orderedRecords.map(
     (record) => ({
-      label: record.workoutDate.slice(5),
+      position: dateDayNumber(record.workoutDate),
+      label: record.workoutDate,
       value: record.maxEstimatedOneRepMax,
     }),
   );
@@ -479,7 +617,7 @@ function ExerciseDetail({
                   {record.workoutDate}
                 </span>
                 <span className="text-zinc-500">
-                  {formatDecimal(record.maxWeightKg)}kg
+                  {formatMeasure(record.maxWeightKg, "kg")}
                 </span>
                 <span className="font-semibold text-zinc-700">
                   1RM{" "}
@@ -506,12 +644,17 @@ function BodyTrendCard({
   selector: (point: DashboardBodyPoint) => number;
   unit: string;
 }) {
-  const chartPoints = points.map((point) => ({
-      label: localDateString(
-        new Date(point.measuredAt),
-      ).slice(5),
+  const chartPoints = points.map((point) => {
+    const measuredAt = new Date(point.measuredAt);
+    return {
+      position: measuredAt.getTime(),
+      label:
+        localDateString(measuredAt) +
+        " " +
+        localTimeString(measuredAt),
       value: selector(point),
-    }));
+    };
+  });
 
   return (
     <ChartCard
@@ -542,51 +685,72 @@ function ChartCard({
         )}
       </div>
       <LineChart
+        title={title}
         points={points}
+        selectionScope={title}
         compact
         emptyText="기록 없음"
-        valueFormatter={(value) =>
-          formatDecimal(value) + unit
-        }
+        valueFormatter={(value) => formatMeasure(value, unit)}
       />
     </div>
   );
 }
 
 function LineChart({
+  title,
   points,
+  selectionScope,
   emptyText,
   valueFormatter,
   compact = false,
+  pickedIndex = null,
+  onPick,
 }: {
+  title: string;
   points: ChartPoint[];
+  // Changes whenever the caller's period or filter changes, so a selection never outlives its series.
+  selectionScope: string;
   emptyText: string;
   valueFormatter: (value: number) => string;
   compact?: boolean;
+  // Click, tap and keyboard activation confirm a point; hover and focus only preview it.
+  pickedIndex?: number | null;
+  onPick?: (index: number) => void;
 }) {
   const [selection, setSelection] = useState<{
     seriesKey: string;
     index: number;
   } | null>(null);
-  const seriesKey = points
-    .map((point) => point.label + ":" + point.value)
-    .join("|");
+  // Dropping the selection when the scope changes keeps a tooltip without mouseleave/blur (touch) from returning
+  // once the user switches back to the same period and category.
+  const [selectionOwnerScope, setSelectionOwnerScope] =
+    useState(selectionScope);
+  if (selectionOwnerScope !== selectionScope) {
+    setSelectionOwnerScope(selectionScope);
+    setSelection(null);
+  }
+  const seriesKey =
+    selectionScope +
+    "|" +
+    points
+      .map((point) => point.position + ":" + point.value)
+      .join("|");
   const activeIndex =
     selection?.seriesKey === seriesKey
       ? selection.index
       : null;
 
-  const hasValue = points.some((point) => point.value !== 0);
-  if (points.length < 2 || !hasValue) {
+  if (points.length === 0) {
     return (
-      <div
+      <figure
+        aria-label={title}
         className={
           "mt-4 flex items-center justify-center rounded-xl bg-zinc-50 text-center text-xs text-zinc-400 " +
           (compact ? "h-24" : "h-40")
         }
       >
         {emptyText}
-      </div>
+      </figure>
     );
   }
 
@@ -597,33 +761,44 @@ function LineChart({
   const values = points.map((point) => point.value);
   const min = Math.min(...values);
   const max = Math.max(...values);
-  const range = max - min || 1;
+  const positions = points.map((point) => point.position);
+  const firstPosition = Math.min(...positions);
+  const positionSpan = Math.max(...positions) - firstPosition;
 
-  const coordinates = points.map((point, index) => {
+  const coordinates = points.map((point) => {
     const x =
-      paddingX +
-      (index / Math.max(1, points.length - 1)) *
-        (width - paddingX * 2);
+      positionSpan === 0
+        ? width / 2
+        : paddingX +
+          ((point.position - firstPosition) / positionSpan) *
+            (width - paddingX * 2);
     const y =
-      height -
-      paddingY -
-      ((point.value - min) / range) *
-        (height - paddingY * 2);
+      max === min
+        ? height / 2
+        : height -
+          paddingY -
+          ((point.value - min) / (max - min)) *
+            (height - paddingY * 2);
     return { x, y };
   });
 
   const polyline = coordinates
     .map((point) => point.x + "," + point.y)
     .join(" ");
+  const describe = (point: ChartPoint) =>
+    point.label +
+    " " +
+    valueFormatter(point.value) +
+    (point.detail ? " · " + point.detail : "");
 
   return (
-    <div className="mt-4">
+    <figure aria-label={title} className="mt-4">
       <div className="relative text-zinc-900">
         <svg
           viewBox={"0 0 " + width + " " + height}
           className={compact ? "h-24 w-full" : "h-40 w-full"}
           role="img"
-          aria-label="추이 차트"
+          aria-label={title + " 추이"}
           preserveAspectRatio="none"
         >
           <line
@@ -656,7 +831,7 @@ function LineChart({
               key={index}
               cx={point.x}
               cy={point.y}
-              r={activeIndex === index ? (compact ? 4 : 4.5) : compact ? 2.5 : 3}
+              r={activeIndex === index || pickedIndex === index ? (compact ? 4 : 4.5) : compact ? 2.5 : 3}
               fill="currentColor"
             />
           ))}
@@ -667,23 +842,26 @@ function LineChart({
           const active = activeIndex === index;
           const showBelow = coordinate.y < height * 0.32;
           const horizontalAlignment =
-            index === 0
-              ? "left-1/2"
-              : index === coordinates.length - 1
-                ? "right-1/2"
-                : "left-1/2 -translate-x-1/2";
+            coordinates.length === 1
+              ? "left-1/2 -translate-x-1/2"
+              : index === 0
+                ? "left-1/2"
+                : index === coordinates.length - 1
+                  ? "right-1/2"
+                  : "left-1/2 -translate-x-1/2";
 
           return (
             <button
               key={point.label + "-" + index}
               type="button"
-              aria-label={
-                point.label + " " + valueFormatter(point.value)
+              aria-label={describe(point)}
+              aria-pressed={
+                onPick ? pickedIndex === index : active
               }
-              aria-pressed={active}
-              onClick={() =>
-                setSelection({ seriesKey, index })
-              }
+              onClick={() => {
+                setSelection({ seriesKey, index });
+                onPick?.(index);
+              }}
               onMouseEnter={() =>
                 setSelection({ seriesKey, index })
               }
@@ -729,6 +907,11 @@ function LineChart({
                   <span className="block text-xs font-bold text-white">
                     {valueFormatter(point.value)}
                   </span>
+                  {point.detail && (
+                    <span className="block text-zinc-300">
+                      {point.detail}
+                    </span>
+                  )}
                 </span>
               )}
             </button>
@@ -736,14 +919,30 @@ function LineChart({
         })}
       </div>
 
-      <div className="mt-1 flex items-center justify-between text-[10px] text-zinc-400">
-        <span>{points[0]?.label}</span>
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 text-[10px] text-zinc-400">
+        <span>{points[0].label}</span>
         <span>
-          {valueFormatter(max)} / {valueFormatter(min)}
+          {"최고 " +
+            valueFormatter(max) +
+            " / 최저 " +
+            valueFormatter(min)}
         </span>
-        <span>{points.at(-1)?.label}</span>
+        <span>{points[points.length - 1].label}</span>
       </div>
-    </div>
+
+      <details className="mt-2 text-[11px] text-zinc-500">
+        <summary className="cursor-pointer">
+          {"기록 " + points.length + "개 보기"}
+        </summary>
+        <ul className="mt-1 max-h-40 space-y-0.5 overflow-y-auto">
+          {points.map((point, index) => (
+            <li key={point.label + "-" + index}>
+              {describe(point)}
+            </li>
+          ))}
+        </ul>
+      </details>
+    </figure>
   );
 }
 
@@ -828,9 +1027,15 @@ function EmptyCard({ text }: { text: string }) {
 }
 
 function formatVolume(value: number) {
-  return new Intl.NumberFormat("ko-KR", {
-    maximumFractionDigits: 0,
-  }).format(value);
+  return (
+    new Intl.NumberFormat("ko-KR", {
+      maximumFractionDigits: 0,
+    }).format(value) + " kg"
+  );
+}
+
+function signedVolume(value: number) {
+  return (value > 0 ? "+" : "") + formatVolume(value);
 }
 
 function formatDecimal(value: number) {
@@ -839,13 +1044,24 @@ function formatDecimal(value: number) {
   }).format(value);
 }
 
+// Same spacing as formatVolume ("80 kg"); a percent sign stays attached ("18%").
+function formatMeasure(value: number, unit: string) {
+  return formatDecimal(value) + (unit === "%" ? unit : " " + unit);
+}
+
 function signedNumber(value: number) {
   const prefix = value > 0 ? "+" : "";
   return prefix + formatDecimal(value);
 }
 
-function changeText(value: number | null) {
-  if (value === null) return "비교 데이터 없음";
-  if (value === 0) return "변화 없음";
-  return signedNumber(value) + "%";
+// The rate comes from the server; a zero baseline has no meaningful ratio, so none is invented here.
+function volumeChangeRateText(summary: DashboardPeriodSummary) {
+  if (summary.previousVolume === 0) {
+    return "직전 기간 운동량 0 · 증감률 계산 불가";
+  }
+  if (summary.volumeChangePercentage === null) {
+    return "증감률 정보 없음";
+  }
+  if (summary.volumeChangePercentage === 0) return "변화 없음";
+  return signedNumber(summary.volumeChangePercentage) + "%";
 }
