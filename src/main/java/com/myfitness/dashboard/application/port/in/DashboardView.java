@@ -31,7 +31,8 @@ public record DashboardView(
 
     public record DailyVolume(
             LocalDate date,
-            BigDecimal volume
+            BigDecimal volume,
+            int completedSetCount
     ) {}
 
     public record BodySummary(
