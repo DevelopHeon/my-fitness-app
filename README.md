@@ -37,7 +37,16 @@ ADR은 하나의 중요한 선택과 그 이유·대안·불이익을 기록한�
 ## 진행 중 스펙
 
 독립적인 설계 관리가 필요한 작업에만 `docs/specs/YYYY-MM-DD-topic.md`를 만든다.
-현재 진행 중 스펙은 없다. 구현 완료와 실제 공급자·운영 검증 완료는 구분한다.
+
+| 범위 | Spec | 구현 단위 |
+| --- | --- | --- |
+| 운동 기록 입력 보호 | [입력 보호·전체 구현 계획](docs/specs/2026-12-04-workout-draft-protection.md) | P1 |
+| 그래프 첫 기록·0·날짜 표시 | [그래프 표시 보완](docs/specs/2026-12-04-dashboard-chart-accuracy.md) | P2 |
+| 최근 7일·30일 선택과 비교 | [기간 비교](docs/specs/2026-12-04-dashboard-period-comparison.md) | P2 |
+| 그래프에서 날짜별 Workout 조회 | [날짜별 기록 이동](docs/specs/2026-12-04-dashboard-workout-navigation.md) | P3 |
+
+위 1차 범위는 저장된 Spec의 구현 승인 대기 상태다. 타이머와 나머지 고도화 후보는 이번 범위에 포함하지 않는다.
+구현 완료와 실제 공급자·운영 검증 완료는 구분한다.
 모니터링의 남은 24시간 관측·부하·Slack 확인은 [현재 인수 항목](monitoring/README.md#운영-인수)에서 추적한다.
 
 ## 과거 스펙
