@@ -69,10 +69,14 @@ public record DashboardResponse(
 
     public record DailyVolume(
             LocalDate date,
-            BigDecimal volume
+            BigDecimal volume,
+            int completedSetCount
     ) {
         static DailyVolume from(DashboardView.DailyVolume result) {
-            return new DailyVolume(result.date(), result.volume());
+            return new DailyVolume(
+                    result.date(),
+                    result.volume(),
+                    result.completedSetCount());
         }
     }
 

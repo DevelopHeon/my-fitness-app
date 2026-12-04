@@ -50,7 +50,8 @@ public class DashboardPortService implements DashboardQueryPort {
     private static DashboardView.DailyVolume toDailyVolume(DashboardResult.DailyVolume value) {
         return new DashboardView.DailyVolume(
                 value.date(),
-                value.volume());
+                value.volume(),
+                value.completedSetCount());
     }
 
     private static DashboardView.BodySummary toBodySummary(DashboardResult.BodySummary value) {

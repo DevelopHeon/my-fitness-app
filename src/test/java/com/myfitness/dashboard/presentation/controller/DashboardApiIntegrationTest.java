@@ -164,6 +164,118 @@ class DashboardApiIntegrationTest {
                 .andExpect(jsonPath("$.exercises[0].maxWeightKg").value(60));
     }
 
+    @Test
+    @DisplayName("일별 Volume에 완료 Workout의 완료 세트 수를 날짜와 부위별로 합산해 제공한다")
+    void returnsCompletedSetCountPerDayAndCategory() throws Exception {
+        LocalDate today = LocalDate.now();
+        long benchPressId = findDefaultExerciseId("벤치프레스");
+        long squatId = findDefaultExerciseId("스쿼트");
+
+        long zeroWeightWorkoutId = createWorkout(today.minusDays(1), 1L);
+        addExerciseWithSets(zeroWeightWorkoutId, benchPressId, 1L,
+                """
+                {"weightKg":0,"reps":10,"completed":true}""",
+                """
+                {"weightKg":60,"reps":5,"completed":false}""");
+        completeWorkout(zeroWeightWorkoutId, 1L);
+        long timedWorkoutId = createWorkout(today.minusDays(1), 1L);
+        addExerciseWithSets(timedWorkoutId, squatId, 1L,
+                """
+                {"weightKg":0,"reps":0,"durationSeconds":60,"completed":true}""",
+                """
+                {"weightKg":0,"reps":0,"durationSeconds":45,"completed":true}""");
+        completeWorkout(timedWorkoutId, 1L);
+        completeWorkout(createWorkout(today.minusDays(3), 1L), 1L);
+        createInProgressWorkout(today, benchPressId, 100, 5, 1L);
+        createCompletedWorkout(today.minusDays(1), benchPressId, 100, 5, 2L);
+
+        mockMvc.perform(get("/api/dashboard")
+                        .with(authenticatedUser(1L)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workout.dailyVolumes[28].date")
+                        .value(today.minusDays(1).toString()))
+                .andExpect(jsonPath("$.workout.dailyVolumes[28].volume").value(0))
+                .andExpect(jsonPath("$.workout.dailyVolumes[28].completedSetCount").value(3))
+                .andExpect(jsonPath("$.workout.dailyVolumes[26].completedSetCount").value(0))
+                .andExpect(jsonPath("$.workout.dailyVolumes[29].completedSetCount").value(0))
+                .andExpect(jsonPath("$.workout.categoryDailyVolumes[0].category").value("CHEST"))
+                .andExpect(jsonPath("$.workout.categoryDailyVolumes[0].dailyVolumes[28].completedSetCount")
+                        .value(1))
+                .andExpect(jsonPath("$.workout.categoryDailyVolumes[2].dailyVolumes[28].completedSetCount")
+                        .value(0))
+                .andExpect(jsonPath("$.workout.categoryDailyVolumes[5].category").value("LEGS"))
+                .andExpect(jsonPath("$.workout.categoryDailyVolumes[5].dailyVolumes[28].completedSetCount")
+                        .value(2))
+                .andExpect(jsonPath("$.workout.last7DaysVolume").value(0));
+    }
+
+    @Test
+    @DisplayName("같은 날 같은 부위의 여러 완료 Workout을 부위별 Volume과 완료 세트 수에 합산한다")
+    void sumsSameDayCategoryVolumesAcrossWorkouts() throws Exception {
+        LocalDate today = LocalDate.now();
+        long benchPressId = findDefaultExerciseId("벤치프레스");
+        createCompletedWorkout(today.minusDays(1), benchPressId, 50, 10, 1L);
+        createCompletedWorkout(today.minusDays(1), benchPressId, 60, 5, 1L);
+
+        mockMvc.perform(get("/api/dashboard")
+                        .with(authenticatedUser(1L)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workout.categoryDailyVolumes[0].category").value("CHEST"))
+                .andExpect(jsonPath("$.workout.categoryDailyVolumes[0].dailyVolumes[28].date")
+                        .value(today.minusDays(1).toString()))
+                .andExpect(jsonPath("$.workout.categoryDailyVolumes[0].dailyVolumes[28].volume")
+                        .value(800))
+                .andExpect(jsonPath("$.workout.categoryDailyVolumes[0].dailyVolumes[28].completedSetCount")
+                        .value(2))
+                .andExpect(jsonPath("$.workout.dailyVolumes[28].volume").value(800));
+    }
+
+    private long createWorkout(LocalDate date, long userId) throws Exception {
+        MvcResult workoutCreated = mockMvc.perform(post("/api/workouts")
+                        .with(authenticatedUser(userId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"workoutDate":"%s"}
+                                """.formatted(date)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return json(workoutCreated).path("id").asLong();
+    }
+
+    private void addExerciseWithSets(
+            long workoutId,
+            long exerciseId,
+            long userId,
+            String... setRequests) throws Exception {
+        MvcResult exerciseAdded = mockMvc.perform(post(
+                        "/api/workouts/{workoutId}/exercises", workoutId)
+                        .with(authenticatedUser(userId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"exerciseType":"DEFAULT","exerciseId":%d}
+                                """.formatted(exerciseId)))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode exercises = json(exerciseAdded).path("exercises");
+        long workoutExerciseId = exercises.get(exercises.size() - 1).path("id").asLong();
+
+        for (String setRequest : setRequests) {
+            mockMvc.perform(post(
+                            "/api/workouts/{workoutId}/exercises/{workoutExerciseId}/sets",
+                            workoutId, workoutExerciseId)
+                            .with(authenticatedUser(userId))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(setRequest))
+                    .andExpect(status().isOk());
+        }
+    }
+
+    private void completeWorkout(long workoutId, long userId) throws Exception {
+        mockMvc.perform(patch("/api/workouts/{workoutId}/complete", workoutId)
+                        .with(authenticatedUser(userId)))
+                .andExpect(status().isOk());
+    }
+
     private void createCompletedWorkout(
             LocalDate date,
             long exerciseId,

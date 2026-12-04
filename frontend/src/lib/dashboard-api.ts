@@ -7,6 +7,7 @@ import {
 export type DashboardDailyVolume = {
   date: string;
   volume: number;
+  completedSetCount: number;
 };
 
 export type DashboardBodyPoint = {
