@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import WorkoutCalendarScreen from "@/components/calendar/workout-calendar-screen";
 import CustomExerciseForm from "@/components/exercise/custom-exercise-form";
 import ExercisePicker from "@/components/exercise/exercise-picker";
@@ -25,26 +25,21 @@ import {
   WorkoutSet,
   workoutApi,
 } from "@/lib/workout-api";
+import {
+  clearStoredWorkoutDraft,
+  createPlan,
+  EditingSet,
+  emptySetGroup,
+  emptyWorkoutDraft,
+  isDraftStorageFailed,
+  persistWorkoutDraft,
+  restoreWorkoutDraft,
+  SetGroupDraft,
+  SetPlan,
+  subscribeDraftStorage,
+} from "./workout-draft";
 
 const EMPTY_PREVIOUS_RECORDS: PreviousExerciseRecord[] = [];
-
-type SetGroupDraft = {
-  weightKg: string;
-  reps: string;
-  setCount: string;
-};
-
-type SetPlan = {
-  drafts: SetGroupDraft[];
-};
-
-type EditingSet = {
-  workoutExerciseId: number;
-  setId: number;
-  weightKg: string;
-  reps: string;
-  durationSeconds: number | null;
-};
 
 type Props = {
   selectedDate: string;
@@ -57,29 +52,11 @@ function previousKey(record: PreviousExerciseRecord) {
   return exerciseKey(record.exerciseType, record.exerciseId);
 }
 
-function emptySetGroup(): SetGroupDraft {
-  return {
-    weightKg: "",
-    reps: "",
-    setCount: "",
-  };
-}
-
-function createPlan(): SetPlan {
-  return {
-    drafts: [emptySetGroup()],
-  };
-}
-
 function totalPlannedSets(plan: SetPlan) {
   return plan.drafts.reduce(
     (total, draft) => total + (Number(draft.setCount) || 0),
     0,
   );
-}
-
-function workoutDraftStorageKey(workoutId: number) {
-  return "my-fitness:workout-draft:" + workoutId;
 }
 
 function hasDraftInput(plan: SetPlan) {
@@ -88,76 +65,6 @@ function hasDraftInput(plan: SetPlan) {
       draft.weightKg.trim() !== "" ||
       draft.reps.trim() !== "" ||
       draft.setCount.trim() !== "",
-  );
-}
-
-function restoreSetPlans(workout: Workout): Record<number, SetPlan> {
-  const fallback = Object.fromEntries(
-    workout.exercises.map((entry) => [entry.id, createPlan()]),
-  );
-  if (typeof window === "undefined") return fallback;
-
-  try {
-    const raw = window.localStorage.getItem(
-      workoutDraftStorageKey(workout.id),
-    );
-    if (!raw) return fallback;
-
-    const parsed = JSON.parse(raw) as {
-      setPlans?: Record<string, SetPlan>;
-    };
-    if (!parsed.setPlans) return fallback;
-
-    return Object.fromEntries(
-      workout.exercises.map((entry) => {
-        const stored = parsed.setPlans?.[String(entry.id)];
-        const drafts = stored?.drafts
-          ?.filter((draft) => draft && typeof draft === "object")
-          .map((draft) => ({
-            weightKg:
-              typeof draft.weightKg === "string"
-                ? draft.weightKg
-                : "",
-            reps:
-              typeof draft.reps === "string" ? draft.reps : "",
-            setCount:
-              typeof draft.setCount === "string"
-                ? draft.setCount
-                : "",
-          }));
-
-        return [
-          entry.id,
-          drafts && drafts.length > 0
-            ? { drafts }
-            : createPlan(),
-        ];
-      }),
-    );
-  } catch {
-    return fallback;
-  }
-}
-
-function persistSetPlans(
-  workoutId: number,
-  setPlans: Record<number, SetPlan>,
-) {
-  if (typeof window === "undefined") return;
-
-  window.localStorage.setItem(
-    workoutDraftStorageKey(workoutId),
-    JSON.stringify({
-      setPlans,
-      savedAt: new Date().toISOString(),
-    }),
-  );
-}
-
-function clearStoredWorkoutDraft(workoutId: number) {
-  if (typeof window === "undefined") return;
-  window.localStorage.removeItem(
-    workoutDraftStorageKey(workoutId),
   );
 }
 
@@ -195,6 +102,11 @@ export default function WorkoutScreen({
     useState<number | null>(null);
   const [draftSavedMessage, setDraftSavedMessage] =
     useState<string | null>(null);
+  const draftStorageFailed = useSyncExternalStore(
+    subscribeDraftStorage,
+    isDraftStorageFailed,
+    () => false,
+  );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -216,8 +128,8 @@ export default function WorkoutScreen({
       return;
     }
 
-    persistSetPlans(activeWorkout.id, setPlans);
-  }, [activeWorkout, draftReadyWorkoutId, setPlans]);
+    persistWorkoutDraft(activeWorkout.id, { setPlans, editingSet });
+  }, [activeWorkout, draftReadyWorkoutId, setPlans, editingSet]);
 
   useEffect(() => {
     let cancelled = false;
@@ -290,7 +202,9 @@ export default function WorkoutScreen({
 
         const previousMap = Object.fromEntries(previousEntries);
         setPreviousRecords(previousMap);
-        setSetPlans(restoreSetPlans(inProgress));
+        const draft = restoreWorkoutDraft(inProgress);
+        setSetPlans(draft.setPlans);
+        setEditingSet(draft.editingSet);
         setExpandedExerciseIds(
           new Set(
             inProgress.exercises
@@ -363,13 +277,18 @@ export default function WorkoutScreen({
   function handleTemporarySave() {
     if (!activeWorkout) return;
 
-    persistSetPlans(activeWorkout.id, setPlans);
+    const saved = persistWorkoutDraft(activeWorkout.id, {
+      setPlans,
+      editingSet,
+    });
     setDraftSavedMessage(
-      "임시 저장됨 · " +
-        new Date().toLocaleTimeString("ko-KR", {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
+      saved
+        ? "임시 저장됨 · " +
+            new Date().toLocaleTimeString("ko-KR", {
+              hour: "2-digit",
+              minute: "2-digit",
+            })
+        : null,
     );
   }
 
@@ -421,19 +340,14 @@ export default function WorkoutScreen({
     if (reopenCompleted) {
       clearStoredWorkoutDraft(prepared.workout.id);
     }
-    const plans = reopenCompleted
-      ? Object.fromEntries(
-          prepared.workout.exercises.map((entry) => [
-            entry.id,
-            createPlan(),
-          ]),
-        )
-      : restoreSetPlans(prepared.workout);
+    const draft = reopenCompleted
+      ? emptyWorkoutDraft(prepared.workout)
+      : restoreWorkoutDraft(prepared.workout);
 
     replaceWorkout(prepared.workout);
     setActiveWorkout(prepared.workout);
     setPreviousRecords(prepared.previousMap);
-    setSetPlans(plans);
+    setSetPlans(draft.setPlans);
     setExpandedExerciseIds(
       new Set(
         prepared.workout.exercises
@@ -443,13 +357,17 @@ export default function WorkoutScreen({
     );
     setDraftReadyWorkoutId(prepared.workout.id);
     setDraftSavedMessage(null);
-    setEditingSet(null);
+    setEditingSet(draft.editingSet);
     setWorkoutView("daily");
   }
 
   function handleBackFromRecording() {
-    if (activeWorkout) {
-      persistSetPlans(activeWorkout.id, setPlans);
+    if (
+      activeWorkout &&
+      !persistWorkoutDraft(activeWorkout.id, { setPlans, editingSet })
+    ) {
+      setDraftSavedMessage(null);
+      return;
     }
     setActiveWorkout(null);
     clearRecordingInputs();
@@ -843,19 +761,9 @@ export default function WorkoutScreen({
 
     setActiveWorkout(workout);
     replaceWorkout(workout);
-    if (editingSet?.setId === setId) {
-      setEditingSet(null);
-    }
-
-    const entry = workout.exercises.find(
-      (item) => item.id === workoutExerciseId,
+    setEditingSet((current) =>
+      current?.setId === setId ? null : current,
     );
-    if (entry) {
-      setSetPlans((current) => ({
-        ...current,
-        [entry.id]: createPlan(),
-      }));
-    }
   }
 
   async function handleRemoveExercise(
@@ -893,6 +801,13 @@ export default function WorkoutScreen({
   async function handleComplete() {
     if (!activeWorkout) return;
 
+    if (editingSet) {
+      setError(
+        "수정 중인 세트를 저장하거나 취소한 뒤 운동을 완료해주세요.",
+      );
+      return;
+    }
+
     const hasUnsavedInput = Object.values(setPlans).some(
       hasDraftInput,
     );
@@ -908,7 +823,7 @@ export default function WorkoutScreen({
     );
     if (!completed) return;
 
-    clearStoredWorkoutDraft(completed.id);
+    const draftCleared = clearStoredWorkoutDraft(completed.id);
     replaceWorkout(completed);
     setExpandedWorkoutIds((current) => {
       const next = new Set(current);
@@ -917,6 +832,11 @@ export default function WorkoutScreen({
     });
     setActiveWorkout(null);
     clearRecordingInputs();
+    if (!draftCleared) {
+      setError(
+        "운동은 완료됐지만 브라우저에 남은 임시 저장 입력을 지우지 못했습니다.",
+      );
+    }
   }
 
   function toggleWorkout(workoutId: number) {
@@ -1529,12 +1449,19 @@ export default function WorkoutScreen({
                 운동 완료
               </button>
             </div>
-            <p className="mt-2 text-center text-xs leading-5 text-zinc-400">
-              작성 중 입력값은 화면을 이동해도 자동 임시 저장됩니다.
-              {draftSavedMessage
-                ? " " + draftSavedMessage
-                : ""}
-            </p>
+            {draftStorageFailed ? (
+              <p className="mt-2 text-center text-xs leading-5 text-red-600">
+                임시 저장에 실패했습니다. 입력은 이 화면에만 남아 있으니
+                세트를 저장하거나 브라우저 저장 공간을 확인해주세요.
+              </p>
+            ) : (
+              <p className="mt-2 text-center text-xs leading-5 text-zinc-400">
+                작성 중 입력값은 화면을 이동해도 자동 임시 저장됩니다.
+                {draftSavedMessage
+                  ? " " + draftSavedMessage
+                  : ""}
+              </p>
+            )}
           </section>
         </div>
       )}
