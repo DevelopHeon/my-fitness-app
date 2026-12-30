@@ -36,14 +36,11 @@ flowchart LR
   App -->|HTTP / 정책 평가| Jev[JEV]
   App -->|SDK·HTTP / 생성·이미지 분석| OpenAI[OpenAI]
   App -. 로컬 HTTP / 답변 생성 선택 .-> Ollama[Ollama]
-  subgraph Observability[관측 구성]
+  subgraph Observability[로컬 관측 구성]
     Prom[Prometheus / 수집·TSDB·경보 평가] -->|HTTP Basic / scrape| App
-    Prom -->|HTTP / host scrape| Node[node_exporter / 호스트 지표]
     Grafana[Grafana / 대시보드·조회] -->|HTTP / PromQL| Prom
-    Prom -->|HTTP / 경보 전달| AM[Alertmanager / 그룹·silence·재전송]
   end
-  Operator[운영자] -->|SSM 터널 / 조회| Grafana
-  AM -->|HTTPS / Incoming Webhook| Slack[Slack]
+  Developer[개발자] -->|로컬 브라우저 / 조회| Grafana
 ```
 
 Next.js를 별도 Node 서버로 운영하지 않는다. `frontend/out`은 BootJar의

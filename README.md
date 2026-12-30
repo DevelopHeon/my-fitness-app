@@ -15,7 +15,7 @@ Spring Boot의 Modular Monolith와 Next.js PWA를 사용한다. 정적 프론트
 | 백엔드 실행·환경 설정·소스 탐색 | [Backend](docs/backend/README.md) |
 | 화면 개발·정적 PWA 빌드 | [Frontend](frontend/README.md) |
 | AWS·Parameter Store·배포·접속·복구 | [Infrastructure](infra/README.md) |
-| Prometheus·Grafana·Slack·자원 인수 | [Monitoring](monitoring/README.md) |
+| 로컬 Prometheus·Grafana, 운영 중단 상태 | [Monitoring](monitoring/README.md) |
 | 전체 C4·모듈·계층·DTO·transaction 경계 | [Architecture](docs/architecture.md) |
 | 현재 사용자·데이터 규칙 | [Product](docs/product.md) |
 | JEV·답변 생성·사진 분석 계약 | [AI](docs/ai.md) |
@@ -33,12 +33,12 @@ ADR은 하나의 중요한 선택과 그 이유·대안·불이익을 기록한�
 - [0003 · 음식 사진 분석과 사용자 확인 후 기록](docs/adr/0003-food-photo-recording.md)
 - [0004 · 단일 EC2 모니터링과 자원 인수](docs/adr/0004-single-ec2-monitoring.md)
 - [0005 · 공개 진입과 내부 업무·영속 계약 분리](docs/adr/0005-backend-port-usecase-repository.md)
+- [0006 · 운영 모니터링 중단과 t4g.micro 전환](docs/adr/0006-stop-production-monitoring.md)
 
 ## 진행 중 스펙
 
 독립적인 설계 관리가 필요한 작업에만 `docs/specs/YYYY-MM-DD-topic.md`를 만든다.
 현재 진행 중 스펙은 없다. 구현 완료와 실제 공급자·운영 검증 완료는 구분한다.
-모니터링의 남은 24시간 관측·부하·Slack 확인은 [현재 인수 항목](monitoring/README.md#운영-인수)에서 추적한다.
 
 ## 과거 스펙
 

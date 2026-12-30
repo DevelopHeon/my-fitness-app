@@ -84,7 +84,7 @@ CDK의 검증·배포 명령은 [Deployment](../infra/README.md#인프라-변경
 replay에는 원격 지연·과금 결과를 보고하지 않는다. [기존 평가](../README.md#정량-평가)는 원본을 덮어쓰지 않는다.
 
 배포 parameter의 로컬 stub 검사는 `python3 scripts/test-deployment.py`다.
-이 검사는 운영 암호 preflight·앱 환경/자원 rollback·swap 멱등 준비·release 순서도 확인한다.
+이 검사는 앱 환경/자원 rollback·모니터링 정지를 포함한 release 순서·디스크 여유도 확인한다.
 로컬 암호 생성·보존과 SSM archive의 commit 일치·운영 파일 구성·checksum·실패 감지도 검사한다.
 AWS CLI를 대역으로 바꾸므로 실제 IAM·SSM 전달·AWS 배포 검증과 구분한다.
 CI의 shell 구문 검사는 `scripts/*.sh`의 각 파일에 `bash -n`을 따로 실행한다.

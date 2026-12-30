@@ -1,13 +1,10 @@
 # Monitoring · Prometheus·Grafana·Slack
 
-Spring Boot 지표를 Prometheus가 수집하고 Grafana가 시각화합니다. 로컬은 15초·30일/2GB,
-운영 구성은 60초·3일/1GB이며 Alertmanager가 Slack 알림을 전달합니다.
-
-[단일 EC2 계획](../docs/archive/specs/2026-10-06-single-ec2-monitoring-spec.md)을 구현했으며,
-로컬 검증과 실제 AWS 배포·24시간 자원 인수는 구분합니다. 아래 실행은 로컬 절차입니다.
+Spring Boot 지표를 Prometheus가 수집하고 Grafana가 시각화합니다. 현재는 로컬에서만 실행하며
+15초 주기·30일/2GB로 보관합니다. 운영 수집·Slack 알림은 [ADR 0006](../docs/adr/0006-stop-production-monitoring.md)에 따라 중단했습니다.
 
 - [설정과 로컬 실행](#설정-파일의-역할) · [대시보드 해석](#화면에서-확인할-것) · [알림](#알림과-진단)
-- [운영 접속·중단](#운영-단일-ec2) · [남은 인수](#운영-인수) · [자동 검사](#localprod-자동-검증)
+- [중단한 운영 구성](#운영-단일-ec2) · [자동 검사](#localprod-자동-검증)
 - AWS·Parameter Store·배포·앱 장애는 [Infrastructure](../infra/README.md), 배치 이유는 [ADR](../docs/adr/0004-single-ec2-monitoring.md)를 따릅니다.
 
 ## 설정 파일의 역할
@@ -52,7 +49,7 @@ docker compose -f monitoring/docker-compose.local.yml up -d
 
 비밀번호는 `.local/monitoring/secrets/`의 `grafana_admin_password`, `app.monitoring.password` 파일에 생성됩니다. 직접 로컬에서 확인하되 터미널 기록·문서·Git에 복사하지 마세요. helper는 기존 값을 보존하며 디렉터리 700·파일 600 권한을 적용합니다. 앱은 config tree로 읽습니다. `secret-init`이 원본을 읽어 컨테이너 전용 볼륨에 600 권한으로 복사하고 Prometheus(UID 65534)·Grafana(UID 472)에 각각 소유권을 부여합니다. 두 서버는 해당 볼륨을 읽기 전용으로 마운트합니다. Linux 파일 바인드의 UID 불일치를 처리하기 위한 일회성 초기화이며 호스트 비밀값 권한을 낮추지 않습니다.
 
-`monitoring` 프로필은 비밀번호가 없으면 시작하지 않습니다. 지표 체인은 업무 로그인 세션을 신뢰하지 않으며, 지표 계정으로 업무 API에 로그인할 수도 없습니다. 기본·prod 단독에는 Prometheus endpoint를 노출하지 않습니다. 운영 release만 `prod,monitoring`과 전용 암호를 함께 전달합니다.
+`monitoring` 프로필은 비밀번호가 없으면 시작하지 않습니다. 지표 체인은 업무 로그인 세션을 신뢰하지 않으며, 지표 계정으로 업무 API에 로그인할 수도 없습니다. 기본·prod 단독에는 Prometheus endpoint를 노출하지 않습니다. 운영 release는 `prod`만 사용합니다.
 
 Prometheus·Grafana 웹 포트는 로컬 loopback에만 공개합니다. 앱의 기존 8080 포트와 기본 서비스 접근 정책은 유지합니다. Docker는 `host.docker.internal:8080`으로 호스트 앱에 접근하고 Grafana datasource는 Docker 내부의 `http://prometheus:9090`을 사용합니다.
 
@@ -91,8 +88,7 @@ docker compose -f monitoring/docker-compose.local.yml restart grafana
 
 ## 알림과 진단
 
-로컬은 외부 메시지를 보내지 않습니다. 운영은 [alerts.yml](prometheus/alerts.yml)을
-Prometheus에서 평가하고 Alertmanager가 Slack에 전달합니다. Grafana에 같은 규칙을 복제하지 않습니다.
+로컬은 [alerts.yml](prometheus/alerts.yml)을 Prometheus에서 평가하며 외부 메시지를 보내지 않습니다. Grafana에 같은 규칙을 복제하지 않습니다.
 
 | 규칙 | 조건 | 확인 순서 |
 | --- | --- | --- |
@@ -151,100 +147,15 @@ Java·아키텍처·전체 빌드는 [Testing](../docs/testing.md)을 따른다.
 
 ## 운영 단일 EC2
 
-새 값은 `/my-fitness/prod/` 아래 SecureString으로 준비합니다. 콘솔에서 입력하고 Git·명령 인자·로그에 붙이지 않습니다.
-
-| suffix | 값과 용도 |
-| --- | --- |
-| monitoring-password | 새 임의 강한 암호. 앱과 Prometheus가 동일 값을 사용 |
-| grafana-admin-password | 새 임의 강한 암호. Grafana `admin`의 첫 DB 초기화 |
-| slack-webhook-url | Slack 앱의 Incoming Webhook URL. 전송 채널은 Slack에서 선택 |
-
-기존 JEV/OpenAI·DB·로그인 parameter와 HTTPS app-base-url은 유지합니다.
-필수 값 누락·조회 실패·공백 값은 기존 앱 교체 전에 release를 중단합니다.
-Slack URL 형식은 `https://hooks.slack.com/services/...`로 검증합니다. 키의 유효성·채널 권한은 실제 전송 때 확인해야 합니다.
-EC2 role의 기존 prod prefix 조회 권한을 재사용하며 별도 KMS key를 쓰면 decrypt 권한이 필요합니다.
-
-main의 자동 Deploy App은 같은 SHA의 설정 archive와 이미지로 설치합니다. 최초 운영 적용 시에는
-[Deployment](../infra/README.md)의 preflight·복구 경로와 아래 인수를 확인합니다. 이 문서의 코드 구성과 실제 AWS 적용은 별개입니다.
-Compose plugin이 없으면 ARM64 v5.5.1 바이너리의 고정 SHA-256을 검증한 뒤 설치합니다.
-기존 2GiB swap은 재포맷하지 않고 권한·활성화·fstab을 확인합니다. swappiness는 10으로 설정하며 이전 값을 host에 보존합니다.
-
-운영 서버는 Linux host network를 쓰고 각 서버를 loopback에 bind합니다. 추가 SG ingress는 없습니다.
-Caddy는 health 외 actuator를 404로 반환합니다. 내부 지표는 Basic 전용 사용자 `prometheus`로 읽습니다.
-SSM 터널을 열고 Grafana에 로그인합니다. PC의 로컬 Grafana와 충돌하지 않도록 예시는 local port 13001을 사용합니다.
-
-```bash
-aws ssm start-session --region ap-northeast-2 --target <instance-id> \
-  --document-name AWS-StartPortForwardingSession \
-  --parameters '{"portNumber":["3001"],"localPortNumber":["13001"]}'
-```
-
-<http://localhost:13001>에 `admin`과 grafana-admin-password로 접속합니다.
-이미 Grafana DB가 있으면 parameter 변경만으로 로그인 암호가 바뀌지 않습니다. Grafana의 관리자 암호 변경 절차로
-회전한 뒤 parameter를 맞춥니다. 비밀 파일을 변경할 때는 release를 다시 적용해 credential volume도 갱신합니다.
-production Compose project는 `my-fitness-monitoring-prod`로 고정하며 로컬 volume과 분리합니다.
-
-Slack은 같은 service·environment·alertname을 묶고, 최초 30초 대기·그룹 갱신 5분·재전송 4시간·해제 알림을 사용합니다.
-검증되지 않은 인과관계로 inhibition을 추가하지 않습니다. 점검 silence는 종료 시각과 작업 이유를 지정합니다.
-Alertmanager UI는 9093 포트의 별도 SSM 터널로 열어 silence를 설정할 수 있습니다.
-자동 검사는 로컬 receiver만 사용합니다. 실제 Slack에는 시험 알림의 발생·해제 1회를 명시한 범위에서 확인합니다.
-같은 EC2 전체가 죽으면 이 알림 경로도 멈춥니다. EC2 status·CPU credit은 AWS에서 별도로 확인합니다.
-
-자원 문제가 있으면 EC2의 SSM shell에서 모니터링부터 중단합니다. swapoff나 volume 삭제는 하지 않습니다.
-
-```bash
-RELEASE=$(readlink -f /opt/my-fitness/monitoring/current)
-sudo bash "$RELEASE/scripts/deploy-monitoring.sh" "$RELEASE" stop
-curl --fail --silent http://127.0.0.1:8080/actuator/health
-```
-
-기동에 실패해 current가 아직 없으면 Actions/SSM에 전달한 SHA의 release 경로를 사용합니다.
-다시 시작하기 전 앱과 자원 상태를 확인합니다. 재실행은 같은 release의 `preflight` 뒤 `apply`입니다.
-이전 swappiness로 복원하려면 `/opt/my-fitness/monitoring/previous-swappiness`를 확인한 뒤
-`/etc/sysctl.d/99-my-fitness-monitoring.conf`의 값을 조정하고 sysctl로 반영합니다.
+운영 EC2에서는 모니터링을 실행하지 않습니다. 운영 release가 남아 있는 컨테이너를 매번 정지합니다.
+운영 Compose·Alertmanager·배포 스크립트는 복원용으로 보존하고 자동 검사를 유지합니다.
+기존 Docker volume과 Parameter Store 값은 삭제하지 않았으며, 삭제는 별도 작업으로 결정합니다.
 
 ### 운영 인수
 
-현재 t4g.small(2GiB)의 초기 한도는 앱 448MiB, Prometheus 256MiB, Grafana 512MiB, Alertmanager 64MiB,
-node_exporter 32MiB, Caddy 64MiB입니다. 합계 1,376MiB이며 남은 672MiB에는 OS·Docker·SSM과 배포 작업이 포함됩니다.
-이는 메모리 상한이며 실제 사용량이나 예약량을 뜻하지 않습니다.
-앱은 64/256MiB heap, RAM+swap 합계 512MiB로 제한합니다. 다른 컨테이너는 추가 swap을 허용하지 않습니다.
-Grafana는 `GOMEMLIMIT=320MiB`를 설정합니다. Go의 soft limit이므로 전체 RSS나 컨테이너 사용량을
-320MiB로 강제하지 않습니다. 512MiB의 컨테이너 상한에 닿기 전에 GC가 메모리를 관리하도록 여유를 둡니다.
-
-이전 micro·Grafana 128MiB 구성은 실제 EC2에서 준비되지 않았습니다.
-2026-10-07 small·Grafana 512MiB 배포 후 기동과 실제 지표 조회를 확인했습니다.
-앱·Prometheus·node_exporter의 수집 상태는 모두 UP이며 Grafana 인증·데이터소스 조회도 정상입니다.
-기동 검증과 24시간 안정성 인수는 구분합니다.
-최초 기동 이후 메모리 상한 접근·응답 지연이 발생해 Go 메모리 기준을 추가했습니다.
-관측과 남은 검증은 [운영 검증 기록](../docs/archive/specs/2026-10-06-single-ec2-monitoring-validation.md#small-기동-이후-grafana-흰-화면과-응답-정지)에 둡니다.
-
-**남은 인수:** 24시간 안정성, 최대·동시 사진 부하, 실제 Slack 발생·해제, JEV/OpenAI 실호출, 재부팅·재배포·WAL 복구, 3일 보관 만료·compaction은 완료로 판단하지 않습니다. 당시 20분 기동·조회 관측과 구분하고, 수행 후 날짜·대상 SHA·조건·결과를 이 항목에 갱신합니다.
-
-기동·WAL 복구·재배포·대표 API·최대 사진·동시 사진·3일 쿼리·재부팅을 구분해 기록합니다.
-`free -m`, `df -h`, `vmstat 1`, `swapon --show`, `docker stats --no-stream`과 OOMKilled/restart를 확인합니다.
-node_exporter root 지표가 host의 df와 일치하는지 대조합니다. swap 패널은 pages/s이며
-byte 환산에는 `getconf PAGESIZE`를 사용합니다. 전체 환경이나 요청 내용을 출력하지 않습니다.
-
-- 24시간 OOM kill·자원 부족 재시작 0회, 기동·부하·재배포 중 MemAvailable 150MiB 이상.
-- 루트 가용 5GiB 이상, swap-in/out 합계 1MiB/s가 5분 지속되지 않음.
-- 같은 AI 대역·API 부하 비교에서 추가 5xx 0건, p95 악화 20% 이내.
-- 인증 수집 UP·SSM 로그인·공개 지표 404·volume 보존·재부팅 후 swap 유지.
-
-한 항목이라도 실패하면 모니터링을 멈추고 추가 증설 또는 배치 분리를 검토합니다.
-사진 전처리의 256MiB child JVM 시험은 전체 앱 RSS·동시 AI 부하와 EC2 24시간 인수를 대신하지 않습니다.
-3일 보관 만료·compaction은 24시간 시험과 별도로 관측해야 합니다.
-
-### 비용
-
-기존 micro를 small로 증설하므로 EC2 고정비가 증가합니다. 기존 20GiB EBS·RDS·Elastic IP는 유지하며
-별도 모니터링 서버·볼륨·공인 IPv4는 추가하지 않습니다.
-EBS는 할당 용량 기준이므로 기존 20GiB 안에서 사용하는 swap·TSDB가 별도 볼륨 청구로 이어지지는 않습니다.
-CPU credit·외부 전송량 증가와 실제 세금·할인은 별도로 확인합니다.
-2026-10-06 계획 당시 서울 Linux On-Demand EC2 월 730시간 추정은 micro 약 $7.59, small은 $15.18입니다.
-small 변경 시 약 $7.59 추가이며 전체 AWS 청구액이 아닙니다.
-[AWS 공식 가격 데이터](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/ap-northeast-2/index.json),
-[EC2 요금 안내](https://aws.amazon.com/ec2/pricing/on-demand/).
+이전 small 구성의 24시간 안정성·Slack·3일 보관 등 남은 인수는 중단으로 종료했습니다. 통과했다는 뜻은 아닙니다.
+당시 관측은 [운영 검증 기록](../docs/archive/specs/2026-10-06-single-ec2-monitoring-validation.md)에 있습니다.
+다시 켜려면 [ADR 0006](../docs/adr/0006-stop-production-monitoring.md)의 복원 조건을 따르고 인수를 처음부터 수행합니다.
 
 ### local/prod 자동 검증
 
