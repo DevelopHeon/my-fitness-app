@@ -80,21 +80,9 @@ AI_POLICY_VERSION="$(get_policy_parameter "$PARAM_PREFIX/ai-policy-version")"
 
 : "${AI_PROVIDER:=none}"
 
-MONITORING_PASSWORD="$(get_policy_parameter "$PARAM_PREFIX/monitoring-password")"
-if [[ -z "$MONITORING_PASSWORD" || "$MONITORING_PASSWORD" =~ [[:space:]] ]]; then
-  echo "A non-empty monitoring password without whitespace is required" >&2
-  exit 1
-fi
-METRICS_SECRET_FILE=/opt/my-fitness/monitoring/secrets/app.monitoring.password
-if [[ -f "$METRICS_SECRET_FILE" && "$(cat "$METRICS_SECRET_FILE")" != "$MONITORING_PASSWORD" ]]; then
-  echo 'Monitoring password changed during preflight; rerun the release preparation' >&2
-  exit 1
-fi
-
 install -m 600 /dev/null "$NEXT_ENV"
 {
-  printf 'SPRING_PROFILES_ACTIVE=prod,monitoring\n'
-  printf 'APP_MONITORING_PASSWORD=%s\n' "$MONITORING_PASSWORD"
+  printf 'SPRING_PROFILES_ACTIVE=prod\n'
   printf 'DB_URL=jdbc:postgresql://%s:5432/my_fitness\n' "$DB_HOST"
   printf 'DB_USERNAME=%s\n' "$DB_USERNAME"
   printf 'DB_PASSWORD=%s\n' "$DB_PASSWORD"

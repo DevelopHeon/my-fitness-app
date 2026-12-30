@@ -16,14 +16,12 @@ if ! [[ "$APP_URL" =~ ^https://([a-zA-Z0-9.-]+)/*$ ]]; then
 fi
 DOMAIN="${BASH_REMATCH[1]}"
 
-bash "$RELEASE/scripts/setup-ec2-monitoring.sh"
-bash "$RELEASE/scripts/deploy-monitoring.sh" "$RELEASE" preflight
-bash "$RELEASE/scripts/deploy-ec2.sh" "$IMAGE_TAG" preflight
-# Protect public metrics before enabling the monitoring profile.
-bash "$RELEASE/scripts/setup-caddy.sh" "$DOMAIN"
-bash "$RELEASE/scripts/deploy-monitoring.sh" "$RELEASE" stop
-if ! bash "$RELEASE/scripts/deploy-ec2.sh" "$IMAGE_TAG"; then
-  echo 'App deployment failed; monitoring remains stopped to preserve app resources' >&2
+if (( $(df -Pk /opt/my-fitness/ | awk 'END {print $4}') < 5242880 )); then
+  echo 'Release requires 5GiB free disk before pulling the image' >&2
   exit 1
 fi
-bash "$RELEASE/scripts/deploy-monitoring.sh" "$RELEASE" apply
+bash "$RELEASE/scripts/deploy-ec2.sh" "$IMAGE_TAG" preflight
+bash "$RELEASE/scripts/setup-caddy.sh" "$DOMAIN"
+# t4g.micro cannot hold the monitoring stack next to the app; keep it stopped on every release.
+bash "$RELEASE/scripts/deploy-monitoring.sh" "$RELEASE" stop
+bash "$RELEASE/scripts/deploy-ec2.sh" "$IMAGE_TAG"

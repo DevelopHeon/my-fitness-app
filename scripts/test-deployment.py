@@ -74,7 +74,7 @@ class AppDeploymentTest(unittest.TestCase):
             return result, environment.read_text(), environment.stat().st_mode & 0o777, calls.exists()
 
     def test_defaults_and_obsolete_mode_ignored(self):
-        result, env, mode, called = self.deploy({"typesafe-api-key": "test-jev-key", "monitoring-password": "test-metrics-password", "ai-policy-mode": "legacy"})
+        result, env, mode, called = self.deploy({"typesafe-api-key": "test-jev-key", "ai-policy-mode": "legacy"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("AI_POLICY_MODEL=jev-1.13.0\n", env)
         self.assertIn("AI_POLICY_VERSION=fitness-policy-v1\n", env)
@@ -84,37 +84,26 @@ class AppDeploymentTest(unittest.TestCase):
         self.assertEqual(mode, 0o600)
         self.assertTrue(called)
 
-    def test_monitoring_profile_resource_limits_and_rotation(self):
-        result, env, _, _ = self.deploy({"typesafe-api-key": "test-jev-key", "monitoring-password": "test-metrics-password"})
+    def test_production_profile_without_monitoring_and_resource_limits(self):
+        result, env, _, _ = self.deploy({"typesafe-api-key": "test-jev-key"})
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("SPRING_PROFILES_ACTIVE=prod,monitoring\n", env)
-        self.assertIn("APP_MONITORING_PASSWORD=test-metrics-password\n", env)
+        self.assertIn("SPRING_PROFILES_ACTIVE=prod\n", env)
+        self.assertNotIn("APP_MONITORING_PASSWORD=", env)
         self.assertIn("JAVA_TOOL_OPTIONS=-Xms64m -Xmx256m -XX:+UseG1GC\n", env)
         run = next(call for call in self.last_calls if call[0] == "run")
         self.assertEqual(run[run.index("--memory") + 1], "448m")
         self.assertEqual(run[run.index("--memory-swap") + 1], "512m")
         self.assertIn("local", run)
-        self.assertNotIn("test-metrics-password", result.stdout + result.stderr)
 
     def test_preflight_preserves_environment_and_running_container(self):
-        result, env, mode, _ = self.deploy({"typesafe-api-key": "test-jev-key", "monitoring-password": "test-metrics-password"}, action="preflight")
+        result, env, mode, _ = self.deploy({"typesafe-api-key": "test-jev-key"}, action="preflight")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(env, "old-environment\n")
         self.assertEqual(mode, 0o600)
         self.assertFalse(any(call[0] in ["rm", "run"] for call in self.last_calls))
 
-    def test_monitoring_password_failure_preserves_running_app(self):
-        for value, denied in [(None, ""), ("", ""), (" ", ""), ("test-metrics-password", "monitoring-password")]:
-            parameters = {"typesafe-api-key": "test-jev-key"}
-            if value is not None:
-                parameters["monitoring-password"] = value
-            result, env, _, _ = self.deploy(parameters, denied)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(env, "old-environment\n")
-            self.assertFalse(any(call[0] in ["rm", "run"] for call in self.last_calls))
-
     def test_failed_new_app_restores_old_environment_and_memory(self):
-        result, env, mode, _ = self.deploy({"typesafe-api-key": "test-jev-key", "monitoring-password": "test-metrics-password"}, fail_health=True)
+        result, env, mode, _ = self.deploy({"typesafe-api-key": "test-jev-key"}, fail_health=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(env, "old-environment\n")
         self.assertEqual(mode, 0o600)
@@ -124,7 +113,7 @@ class AppDeploymentTest(unittest.TestCase):
         self.assertEqual(runs[-1][runs[-1].index("--memory-swap") + 1], "1468006400")
 
     def test_explicit_values(self):
-        result, env, _, _ = self.deploy({"typesafe-api-key": "test-jev-key", "monitoring-password": "test-metrics-password", "ai-policy-model": "jev-1.13.0", "ai-policy-version": "fitness-policy-v2"})
+        result, env, _, _ = self.deploy({"typesafe-api-key": "test-jev-key", "ai-policy-model": "jev-1.13.0", "ai-policy-version": "fitness-policy-v2"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("AI_POLICY_VERSION=fitness-policy-v2\n", env)
 
@@ -195,22 +184,24 @@ class MonitoringHostSetupTest(unittest.TestCase):
 
 
 class ReleaseDeploymentTest(unittest.TestCase):
-    def test_preflight_failures_do_not_replace_app_or_stop_monitoring(self):
-        for failure in ["setup-ec2-monitoring.sh", "deploy-monitoring.sh preflight", "deploy-ec2.sh preflight"]:
-            result, calls = self.deploy(failure)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertNotIn("deploy-ec2.sh apply", calls)
-            self.assertNotIn("deploy-monitoring.sh stop", calls)
+    def test_release_stops_monitoring_before_app_and_never_starts_it(self):
+        result, calls = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, ["deploy-ec2.sh preflight", "setup-caddy.sh",
+                                 "deploy-monitoring.sh stop", "deploy-ec2.sh apply"])
 
-    def test_monitoring_failure_does_not_redeploy_healthy_app(self):
-        result, calls = self.deploy("deploy-monitoring.sh apply")
+    def test_app_preflight_failure_changes_nothing(self):
+        result, calls = self.deploy("deploy-ec2.sh preflight")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(calls.count("deploy-ec2.sh apply"), 1)
-        self.assertEqual(calls, ["setup-ec2-monitoring.sh", "deploy-monitoring.sh preflight",
-                               "deploy-ec2.sh preflight", "setup-caddy.sh", "deploy-monitoring.sh stop",
-                               "deploy-ec2.sh apply", "deploy-monitoring.sh apply"])
+        self.assertEqual(calls, ["deploy-ec2.sh preflight"])
 
-    def deploy(self, failure):
+    def test_insufficient_disk_stops_before_image_pull(self):
+        result, calls = self.deploy(available_kib=5242879)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("5GiB", result.stderr)
+        self.assertEqual(calls, [])
+
+    def deploy(self, failure="", available_kib=19000000):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             tag = "a" * 40
@@ -218,7 +209,7 @@ class ReleaseDeploymentTest(unittest.TestCase):
             scripts.mkdir(parents=True)
             (directory / "region").write_text("ap-northeast-2")
             calls = directory / "calls"
-            for name in ["setup-ec2-monitoring.sh", "deploy-monitoring.sh", "deploy-ec2.sh", "setup-caddy.sh"]:
+            for name in ["deploy-monitoring.sh", "deploy-ec2.sh", "setup-caddy.sh"]:
                 source = f'''#!/bin/bash
 key="{name}"
 if [[ "$key" == deploy-*.sh ]]; then key="$key ${{2:-apply}}"; fi
@@ -229,13 +220,16 @@ printf '%s\\n' "$key" >> "$CALLS"
             aws = directory / "aws"
             aws.write_text('#!/bin/sh\necho https://example.invalid\n')
             aws.chmod(0o755)
+            disk = directory / "df"
+            disk.write_text(f'#!/bin/sh\necho "fs 20000000 1000000 {available_kib} 5% /"\n')
+            disk.chmod(0o755)
             source = Path(__file__).with_name("deploy-release.sh").read_text()
             script = directory / "release.sh"
             script.write_text(source.replace("/opt/my-fitness/", str(directory) + "/"))
             env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ["PATH"],
                        CALLS=str(calls), FAILURE=failure)
             result = subprocess.run(["bash", str(script), tag], env=env, capture_output=True, text=True, timeout=10)
-            return result, calls.read_text().splitlines()
+            return result, calls.read_text().splitlines() if calls.exists() else []
 
 
 class MonitoringDeploymentTest(unittest.TestCase):

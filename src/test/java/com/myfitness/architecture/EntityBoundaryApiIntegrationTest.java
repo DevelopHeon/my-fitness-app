@@ -124,7 +124,9 @@ class EntityBoundaryApiIntegrationTest {
         long latestId = json(latest).path("id").asLong();
 
         mockMvc.perform(get("/api/body-records")
-                        .with(authenticatedUser(BODY_USER)))
+                        .with(authenticatedUser(BODY_USER))
+                        .param("from", "2026-09-19T00:00:00Z")
+                        .param("to", "2026-09-21T00:00:00Z"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(latestId))
                 .andExpect(jsonPath("$[0].weightKg").value(72.0));
